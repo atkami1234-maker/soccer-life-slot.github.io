@@ -738,8 +738,16 @@
   .team-est{ font-size:11.5px; color:var(--ink-faint); font-weight:700; }
   .team-reset{ appearance:none; cursor:pointer; background:none; border:1px solid var(--line); color:var(--ink-dim); font-family:inherit; font-size:11.5px; font-weight:700; border-radius:8px; padding:7px 10px; min-height:34px; }
   .team-reset.armed{ color:#fff; border-color:#ff8a70; background:rgba(140,12,17,.55); }
-  .swap-box{ margin-top:14px; border-radius:14px; border:1px solid rgba(245,197,66,.5); background:rgba(10,17,40,.92); padding:13px 14px; display:none; }
+  .swap-box{ margin-top:14px; border-radius:14px; border:1px solid rgba(245,197,66,.5); background:rgba(10,17,40,.92); padding:13px 14px; display:none; scroll-margin-top:14px; }
   .swap-box.on{ display:block; }
+  /* 「もう1回」の入れ替え見送り確認中: 比較ボックスを強調し、ボタン自体も確認表示に変える */
+  .swap-box.attn{ border-color:var(--gold); box-shadow:0 0 0 2px rgba(245,197,66,.55), 0 0 24px rgba(245,197,66,.35); animation:swapAttn 1s ease-in-out 2; }
+  @keyframes swapAttn{ 0%,100%{ box-shadow:0 0 0 2px rgba(245,197,66,.55), 0 0 24px rgba(245,197,66,.35); } 50%{ box-shadow:0 0 0 3px rgba(245,197,66,.9), 0 0 34px rgba(245,197,66,.6); } }
+  @media (prefers-reduced-motion: reduce){ .swap-box.attn{ animation:none; } }
+  .res-again.armed{ flex-direction:column; align-items:center; gap:5px; background:linear-gradient(180deg,#c98f16 0%,#9a6508 45%,#6e4703 100%); box-shadow:0 6px 0 #4a2f02, 0 14px 30px rgba(245,197,66,.28), inset 0 1px 0 rgba(255,255,255,.45); }
+  .res-again.armed b{ font-size:clamp(16px,4.6vw,20px); letter-spacing:.02em; line-height:1.35; text-align:center; }
+  .res-again.armed small{ font-size:12.5px; line-height:1.55; opacity:.96; text-align:center; }
+  .res-again.armed:active{ box-shadow:0 2px 0 #4a2f02, 0 8px 18px rgba(245,197,66,.25); }
   .swap-box p{ margin:0; font-size:13px; line-height:1.7; font-weight:700; }
   .swap-box p b{ color:var(--gold-hi); }
   .swap-btns{ display:grid; grid-template-columns:1fr 1fr; gap:9px; margin-top:11px; }
@@ -1054,7 +1062,7 @@
           <button class="btn" id="shareBtn" type="button">結果をコピー</button>
           <button class="btn" id="saveBtn" type="button">画像を保存</button>
         </div>
-        <button class="btn-again res-again" id="againBtn" type="button"><b>もう1回</b><small id="againSub">2回目の人生へ</small></button>
+        <button class="btn-again res-again" id="againBtn" type="button"><b id="againMain">もう1回</b><small id="againSub">2回目の人生へ</small></button>
         <div class="res-foot"><button type="button" class="tt-link" data-sheet>確率と出典</button></div>
       </div>
     </section>
@@ -1681,6 +1689,24 @@ const _teamLoaded = loadTeamData();
 let team = _teamLoaded.pool;
 let formation = _teamLoaded.formation;
 let pendingSwap = null;
+/* 入れ替え判断が保留中で、今回の選手が最弱の登録選手より上のときだけ、
+   「もう1回」は二段階タップ確認になる(チームリセットと同じ流儀)。
+   確認状態は数秒で自動解除され、入れ替え可否を選んでも解除される */
+let againArmed = false, againTimer = 0;
+function disarmAgainConfirm() {
+clearTimeout(againTimer); againArmed = false;
+const btn = $("againBtn"); if (btn) btn.classList.remove("armed");
+const main = $("againMain"); if (main) main.textContent = "もう1回";
+const sub = $("againSub"); if (sub) sub.textContent = (lifeCount + 1) + "回目の人生へ";
+const box = $("swapBox"); if (box) box.classList.remove("attn");
+}
+/* 保留中の入れ替えで総合が上がる場合だけ、最弱の登録選手を返す(同値以下・保留なしは null) */
+function pendingSwapUpgrade() {
+if (!pendingSwap) return null;
+const w = (team[pendingSwap.line] || [])[pendingSwap.idx];
+if (!w || !(pendingSwap.entry.ov > w.ov)) return null;
+return w;
+}
 function saveTeam() { storeSet(TEAM_KEY, JSON.stringify({ formation, pool: team, ovScale: "sum" }));}
 if (_teamLoaded.migrated) saveTeam();
 /* スタメン: フォーメーションのライン人数に合わせてプールから総合の高い順に選出 */
@@ -2151,6 +2177,7 @@ const snap = buildCardSnapshot();
 if (snap) entry.card = snap;
 const note = $("swapNote"), box = $("swapBox");
 note.classList.remove("on"); box.classList.remove("on"); pendingSwap = null;
+disarmAgainConfirm();
 if (team[line].length < POOL_CAPS[line]) {
 team[line].push(entry); saveTeam(); renderTeam();
 note.textContent = `マイチームの${line}プールに ${entry.name}（総合${entry.ov}）を登録しました。スタメンはフォーメーション（${formation}）に合わせて自動で組み直されます。`;
@@ -2171,12 +2198,14 @@ saveTeam(); renderTeam();
 $("swapBox").classList.remove("on");
 const note = $("swapNote"); note.textContent = `入れ替えました。${pendingSwap.entry.name}（総合${pendingSwap.entry.ov}）がマイチームの${pendingSwap.line}プールに入りました。`; note.classList.add("on");
 pendingSwap = null;
+disarmAgainConfirm();
 });
 $("swapNo").addEventListener("click", () => {
 Sound.ensure(); Sound.click();
 $("swapBox").classList.remove("on");
 const note = $("swapNote"); note.textContent = "入れ替えませんでした。今回の選手はマイチームに登録されません。"; note.classList.add("on");
 pendingSwap = null;
+disarmAgainConfirm();
 });
 let resetArmed = false, resetTimer = 0;
 $("teamReset").addEventListener("click", () => {
@@ -4564,7 +4593,24 @@ $("ttLife").textContent = lifeCount + "回目の人生";
 if (bestRank) $("ttBest").textContent = "自己ベスト " + fmt(bestRank) + "位";
 }
 $("ttForm").addEventListener("submit", e => { e.preventDefault(); Sound.ensure(); Sound.click(); startLife();});
-$("againBtn").addEventListener("click", () => { Sound.ensure(); Sound.click(); renderTeam(); refreshResumeUI(); refreshGen2UI(); show("scrTitle"); $("ttLife").textContent = (lifeCount + 1) + "回目の人生"; if (bestRank) $("ttBest").textContent = "自己ベスト " + fmt(bestRank) + "位"; window.scrollTo(0, 0);});
+$("againBtn").addEventListener("click", () => {
+Sound.ensure(); Sound.click();
+/* 入れ替えで総合が上がるのに未回答のまま進もうとしたら、1回目は確認状態にする */
+const w = pendingSwapUpgrade();
+if (w && !againArmed) {
+againArmed = true;
+$("againBtn").classList.add("armed");
+$("againMain").textContent = "本当に入れ替えなくて良いですか？";
+$("againSub").textContent = `最弱の${w.name}（総合${w.ov}）より、今回の${pendingSwap.entry.name}（総合${pendingSwap.entry.ov}・+${pendingSwap.entry.ov - w.ov}）が上です。入れ替えずに進むなら、もう一度タップしてください`;
+const box = $("swapBox"); box.classList.add("attn");
+const r = box.getBoundingClientRect();
+if (r.top < 0 || r.bottom > window.innerHeight) { try { box.scrollIntoView({ behavior: RM? "auto": "smooth", block: "start" });} catch (e) {}}
+clearTimeout(againTimer); againTimer = setTimeout(disarmAgainConfirm, 6000);
+return;
+}
+disarmAgainConfirm();
+renderTeam(); refreshResumeUI(); refreshGen2UI(); show("scrTitle"); $("ttLife").textContent = (lifeCount + 1) + "回目の人生"; if (bestRank) $("ttBest").textContent = "自己ベスト " + fmt(bestRank) + "位"; window.scrollTo(0, 0);
+});
 $("spinBtn").addEventListener("click", () => { if (!U.busy) spinYear();});
 $("cab").addEventListener("click", () => { if (U.busy) U.skip = true;});
 $("sndBtn").addEventListener("click", () => {
@@ -4977,6 +5023,7 @@ if (bestRank) $("ttBest").textContent = "自己ベスト " + fmt(bestRank) + "�
 <!-- ============================================================
      SLS PWA END
      ============================================================ -->
+
 
 </body>
 </html>
